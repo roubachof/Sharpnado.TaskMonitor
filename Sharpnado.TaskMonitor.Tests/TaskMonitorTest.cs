@@ -311,6 +311,46 @@ namespace Sharpnado.Tasks.Tests
         }
 
         [Fact]
+        public async Task ConcurrentStartReturnsInitializedCompletionTask()
+        {
+            using var sourceEntered = new ManualResetEventSlim();
+            using var releaseSource = new ManualResetEventSlim();
+            int invocations = 0;
+            Task secondTaskCompleted = null;
+            var monitor = new TaskMonitor.Builder(() =>
+                {
+                    Interlocked.Increment(ref invocations);
+                    sourceEntered.Set();
+                    releaseSource.Wait();
+                    return Task.CompletedTask;
+                })
+                .Build();
+
+            Task firstStart = Task.Run(monitor.Start);
+            Assert.True(sourceEntered.Wait(TimeSpan.FromSeconds(1)));
+
+            try
+            {
+                await Task.Run(() =>
+                {
+                    monitor.Start();
+                    secondTaskCompleted = monitor.TaskCompleted;
+                }).WaitAsync(TimeSpan.FromSeconds(1));
+
+                Assert.NotNull(secondTaskCompleted);
+            }
+            finally
+            {
+                releaseSource.Set();
+            }
+
+            await firstStart;
+            await secondTaskCompleted;
+            Assert.Same(monitor.TaskCompleted, secondTaskCompleted);
+            Assert.Equal(1, invocations);
+        }
+
+        [Fact]
         public async Task ResultOfNotStartedGenericMonitorIsDefaultResult()
         {
             var monitor = new TaskMonitor<int>.Builder(async () =>

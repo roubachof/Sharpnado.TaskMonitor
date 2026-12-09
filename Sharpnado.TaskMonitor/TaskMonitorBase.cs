@@ -2,7 +2,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace Sharpnado.Tasks
@@ -48,8 +47,10 @@ namespace Sharpnado.Tasks
         /// </summary>
         private readonly Action<ITaskMonitor> _whenCompleted;
 
+        private readonly object _startSync = new();
+
         private bool _areCallbacksCancelled;
-        private int _isStarted;
+        private bool _isStarted;
 
         /// <summary>
         /// Initializes a task notifier watching the specified task.
@@ -149,12 +150,25 @@ namespace Sharpnado.Tasks
         /// <inheritdoc />
         public void Start()
         {
-            if (_isHot || Interlocked.Exchange(ref _isStarted, 1) == 1)
+            if (_isHot)
             {
                 return;
             }
 
-            TaskCompleted = MonitorTaskAsync();
+            Task<Task> runner;
+            lock (_startSync)
+            {
+                if (_isStarted)
+                {
+                    return;
+                }
+
+                _isStarted = true;
+                runner = new Task<Task>(MonitorTaskAsync);
+                TaskCompleted = runner.Unwrap();
+            }
+
+            runner.RunSynchronously();
         }
 
         /// <inheritdoc />
