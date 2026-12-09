@@ -2,27 +2,25 @@
 
   <PropertyGroup>
     <AssemblyName>Sharpnado.TaskMonitor</AssemblyName>
-      <TargetFramework>net9.0</TargetFramework>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <RootNamespace>Sharpnado.Tasks</RootNamespace>
-      <CodeAnalysisRuleSet>StyleCopRules.ruleset</CodeAnalysisRuleSet>
+    <CodeAnalysisRuleSet>StyleCopRules.ruleset</CodeAnalysisRuleSet>
 
     <Product>$(AssemblyName) ($(TargetFramework))</Product>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <AssemblyFileVersion>1.1.0.0</AssemblyFileVersion>
-    <Version>1.1.0.0</Version>
-    <PackOnBuild>true</PackOnBuild>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+    <Version>2.0.0.0</Version>
     <NeutralLanguage>en</NeutralLanguage>
 
-    <UseFullSemVerForNuGet>false</UseFullSemVerForNuGet>
-
     <LangVersion>latest</LangVersion>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <PackageProjectUrl>https://github.com/roubachof/Sharpnado.TaskMonitor</PackageProjectUrl>
     <RepositoryUrl>https://github.com/roubachof/Sharpnado.TaskMonitor</RepositoryUrl>
     <PackageIcon>task-monitor.png</PackageIcon>
     <PackageTags>async, void, await, task, asynchronous, fire, forget, best, practices</PackageTags>
 
-    <PackageReleaseNotes>Upgrade to .Net 9</PackageReleaseNotes>
+    <PackageReleaseNotes>2.0 targets .NET 10 and .NET 11, fixes cancellation, cold monitors, handler isolation, and repeated Start behavior, adds per-monitor error handlers and XML docs, and removes net9.0.</PackageReleaseNotes>
     <Title>TaskMonitor: free yourself from async void!</Title>
     <Summary>TaskMonitor is a task wrapper component helping you to deal with "fire and forget" Task (non awaited task) by implementing async/await best practices.</Summary>
     <Description>Free yourself from async void!
@@ -40,22 +38,17 @@ Featuring:
 
     <Owners>Jean-Marie Alfonsi</Owners>
     <Authors>Jean-Marie Alfonsi</Authors>
-    <Copyright>Copyright 2025 Sharpnado</Copyright>
+    <Copyright>Copyright 2026 Sharpnado</Copyright>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
-      <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="1.0.0" PrivateAssets="All" />
-  </ItemGroup>
-
-
-  <ItemGroup>
-    <PackageReference Include="StyleCop.Analyzers" Version="1.2.0-beta.66">
+    <PackageReference Include="StyleCop.Analyzers" Version="1.2.0-beta.556">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>

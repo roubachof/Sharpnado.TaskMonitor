@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 
 namespace Sharpnado.Tasks
 {
-
     /// <summary>
     /// Watches a task and calls callbacks when the task completes.
     /// </summary>
@@ -15,6 +14,10 @@ namespace Sharpnado.Tasks
         /// <summary>
         /// Instance logger.
         /// </summary>
+        [System.Diagnostics.CodeAnalysis.SuppressMessage(
+            "StyleCop.CSharp.MaintainabilityRules",
+            "SA1401:Fields should be private",
+            Justification = "Public API kept for compatibility.")]
         protected readonly Action<ITaskMonitor, string, Exception> ErrorHandler;
 
         /// <summary>
@@ -44,7 +47,10 @@ namespace Sharpnado.Tasks
         /// </summary>
         private readonly Action<ITaskMonitor> _whenCompleted;
 
+        private readonly object _startSync = new();
+
         private bool _areCallbacksCancelled;
+        private bool _isStarted;
 
         /// <summary>
         /// Initializes a task notifier watching the specified task.
@@ -113,10 +119,13 @@ namespace Sharpnado.Tasks
         /// <inheritdoc />
         public string Name { get; }
 
+        /// <summary>
+        /// Gets a value indicating whether cancellation is treated as a fault. A monitor-level value takes precedence over the global configuration.
+        /// </summary>
         public bool ConsiderCanceledAsFaulted =>
-            (_considerCanceledAsFaulted.HasValue && _considerCanceledAsFaulted.Value)
-            || TaskMonitorConfiguration.ConsiderCanceledAsFaulted;
+            _considerCanceledAsFaulted ?? TaskMonitorConfiguration.ConsiderCanceledAsFaulted;
 
+        /// <inheritdoc />
         public bool HasName => Name != null;
 
         /// <inheritdoc />
@@ -128,27 +137,47 @@ namespace Sharpnado.Tasks
         /// <inheritdoc />
         public string ErrorMessage => InnerException?.Message;
 
+        /// <summary>
+        /// Gets a value indicating whether callbacks are configured.
+        /// </summary>
         protected virtual bool HasCallbacks => _whenCanceled != null || _whenCompleted != null || _whenFaulted != null;
 
+        /// <summary>
+        /// Gets the task factory used by a cold monitor.
+        /// </summary>
         protected Func<Task> TaskSource { get; }
 
         /// <inheritdoc />
         public void Start()
         {
-            if (!_isHot)
+            if (_isHot)
             {
-                if (TaskSource != null)
-                {
-                    TaskCompleted = MonitorTaskAsync();
-                }
+                return;
             }
+
+            Task<Task> runner;
+            lock (_startSync)
+            {
+                if (_isStarted)
+                {
+                    return;
+                }
+
+                _isStarted = true;
+                runner = new Task<Task>(MonitorTaskAsync);
+                TaskCompleted = runner.Unwrap();
+            }
+
+            runner.RunSynchronously();
         }
 
+        /// <inheritdoc />
         public void CancelCallbacks()
         {
             _areCallbacksCancelled = true;
         }
 
+        /// <inheritdoc />
         public override string ToString()
         {
             var builder = new StringBuilder();
@@ -183,6 +212,9 @@ namespace Sharpnado.Tasks
             return builder.ToString();
         }
 
+        /// <summary>
+        /// Runs and observes the configured task source.
+        /// </summary>
         protected async Task MonitorTaskAsync()
         {
             Stopwatch stopWatch = null;
@@ -196,10 +228,10 @@ namespace Sharpnado.Tasks
             {
                 if (TaskSource != null)
                 {
-                    Task = TaskSource();
+                    Task = _inNewTask ? RunTaskSourceInNewTask() : TaskSource();
+                    await Task;
                 }
-
-                if (_inNewTask)
+                else if (_inNewTask)
                 {
                     await Task.Run(async () => await Task);
                 }
@@ -208,31 +240,74 @@ namespace Sharpnado.Tasks
                     await Task;
                 }
             }
-            catch (TaskCanceledException canceledException)
+            catch (OperationCanceledException canceledException)
             {
-                Task ??= Task.FromException(canceledException);
+                Task ??= CreateCanceledTask(canceledException);
 
-                ErrorHandler?.Invoke(this, "Task has been canceled", canceledException);
+                InvokeErrorHandler("Task has been canceled", canceledException);
             }
             catch (Exception exception)
             {
-                Task ??= Task.FromException(exception);
+                Task ??= CreateFaultedTask(exception);
 
-                ErrorHandler?.Invoke(this, "Error in wrapped task", exception);
+                InvokeErrorHandler("Error in wrapped task", exception);
             }
             finally
             {
                 if (stopWatch != null)
                 {
                     stopWatch.Stop();
-                    TaskMonitorConfiguration.StatisticsHandler?.Invoke(this, stopWatch.Elapsed);
+                    try
+                    {
+                        TaskMonitorConfiguration.StatisticsHandler?.Invoke(this, stopWatch.Elapsed);
+                    }
+                    catch (Exception exception)
+                    {
+                        InvokeErrorHandler("Error while calling the statistics handler", exception);
+                    }
                 }
 
                 OnTaskCompleted();
             }
         }
 
+        /// <summary>
+        /// Invokes the successful-completion callback.
+        /// </summary>
         protected abstract void OnSuccessfullyCompleted();
+
+        private protected virtual Task RunTaskSourceInNewTask()
+        {
+            return Task.Run(TaskSource);
+        }
+
+        private protected virtual Task CreateCanceledTask(OperationCanceledException exception)
+        {
+            var source = new TaskCompletionSource();
+            source.TrySetCanceled(exception.CancellationToken);
+            return source.Task;
+        }
+
+        private protected virtual Task CreateFaultedTask(Exception exception)
+        {
+            return Task.FromException(exception);
+        }
+
+        private protected void InvokeErrorHandler(string message, Exception exception)
+        {
+            try
+            {
+                ErrorHandler?.Invoke(this, message, exception);
+            }
+            catch (Exception handlerException)
+            {
+                Trace.WriteLine(
+                    TaskMonitorConfiguration.ExceptionTracerFormatter(
+                        this,
+                        "Error while calling the error handler",
+                        handlerException));
+            }
+        }
 
         private void OnTaskCompleted()
         {
@@ -247,7 +322,7 @@ namespace Sharpnado.Tasks
             }
             catch (Exception exception)
             {
-                ErrorHandler?.Invoke(this, "Error while calling the WhenCompleted callback", exception);
+                InvokeErrorHandler("Error while calling the WhenCompleted callback", exception);
             }
 
             if (IsCanceled && !ConsiderCanceledAsFaulted)
@@ -258,7 +333,7 @@ namespace Sharpnado.Tasks
                 }
                 catch (Exception exception)
                 {
-                    ErrorHandler?.Invoke(this, "Error while calling the WhenCanceled callback", exception);
+                    InvokeErrorHandler("Error while calling the WhenCanceled callback", exception);
                 }
             }
             else if (IsFaulted)
@@ -269,7 +344,7 @@ namespace Sharpnado.Tasks
                 }
                 catch (Exception exception)
                 {
-                    ErrorHandler?.Invoke(this, "Error while calling the WhenFaulted callback", exception);
+                    InvokeErrorHandler("Error while calling the WhenFaulted callback", exception);
                 }
             }
             else

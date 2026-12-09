@@ -4,8 +4,14 @@ using System.Threading.Tasks;
 
 namespace Sharpnado.Tasks
 {
+    /// <summary>
+    /// Monitors a task and invokes callbacks after it completes.
+    /// </summary>
     public partial class TaskMonitor : TaskMonitorBase
     {
+        /// <summary>
+        /// Gets a reusable monitor representing an operation that has not started.
+        /// </summary>
         public static readonly ITaskMonitor NotStartedTask = new NotStartedTask();
 
         /// <summary>
@@ -36,6 +42,7 @@ namespace Sharpnado.Tasks
             }
         }
 
+        /// <inheritdoc />
         protected override bool HasCallbacks => base.HasCallbacks || _whenSuccessfullyCompleted != null;
 
         /// <summary>
@@ -50,7 +57,7 @@ namespace Sharpnado.Tasks
             string name = null,
             bool inNewTask = false)
         {
-            return new (
+            return new(
                 task,
                 whenCompleted: whenCompleted,
                 whenFaulted: whenFaulted,
@@ -72,7 +79,7 @@ namespace Sharpnado.Tasks
             string name = null,
             bool inNewTask = false)
         {
-            return new (
+            return new(
                 taskSource: taskSource,
                 whenCompleted: whenCompleted,
                 whenFaulted: whenFaulted,
@@ -82,6 +89,7 @@ namespace Sharpnado.Tasks
                 inNewTask: inNewTask);
         }
 
+        /// <inheritdoc />
         protected override void OnSuccessfullyCompleted()
         {
             try
@@ -90,46 +98,65 @@ namespace Sharpnado.Tasks
             }
             catch (Exception exception)
             {
-                ErrorHandler?.Invoke(this, "Error while calling the WhenSuccessfullyCompleted callback", exception);
+                InvokeErrorHandler("Error while calling the WhenSuccessfullyCompleted callback", exception);
             }
         }
     }
 
+    /// <summary>
+    /// Represents a reusable monitor in the not-started state.
+    /// </summary>
     public class NotStartedTask : ITaskMonitor
     {
+        /// <inheritdoc />
         public Task Task { get; }
 
-        public Task TaskCompleted { get; }
+        /// <inheritdoc />
+        public Task TaskCompleted => Task.CompletedTask;
 
+        /// <inheritdoc />
         public TaskStatus Status => TaskStatus.Created;
 
+        /// <inheritdoc />
         public bool IsNotStarted => true;
 
+        /// <inheritdoc />
         public bool IsCompleted { get; }
 
+        /// <inheritdoc />
         public bool IsNotCompleted => true;
 
+        /// <inheritdoc />
         public bool IsSuccessfullyCompleted { get; }
 
+        /// <inheritdoc />
         public bool IsCanceled { get; }
 
+        /// <inheritdoc />
         public bool IsFaulted { get; }
 
+        /// <inheritdoc />
         public string Name { get; }
 
+        /// <inheritdoc />
         public bool HasName { get; }
 
+        /// <inheritdoc />
         public AggregateException Exception { get; }
 
+        /// <inheritdoc />
         public Exception InnerException { get; }
 
+        /// <inheritdoc />
         public string ErrorMessage { get; }
 
+        /// <inheritdoc />
         public void Start()
         {
             throw new NotSupportedException();
         }
 
+        /// <inheritdoc />
         public void CancelCallbacks()
         {
             throw new NotSupportedException();

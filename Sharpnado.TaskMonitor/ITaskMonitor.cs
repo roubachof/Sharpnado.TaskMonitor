@@ -15,17 +15,17 @@ namespace Sharpnado.Tasks
     }
 
     /// <summary>
-    /// Watches a task and raises property-changed notifications when the task completes.
+    /// Watches a task and invokes callbacks when the task completes.
     /// </summary>
     public interface ITaskMonitor
     {
         /// <summary>
-        /// Gets the task being watched. This property never changes and is never <c>null</c>.
+        /// Gets the task being watched. For a cold monitor, the value can be <c>null</c> until <see cref="Start"/> is called.
         /// </summary>
         Task Task { get; }
 
         /// <summary>
-        /// Gets a task that completes successfully when <see cref="Task"/> completes (successfully, faulted, or canceled). This property never changes and is never <c>null</c>.
+        /// Gets a task that completes successfully when <see cref="Task"/> completes, whether it succeeds, faults, or is canceled. For a cold monitor, the value is <c>null</c> until <see cref="Start"/> is called.
         /// </summary>
         Task TaskCompleted { get; }
 
@@ -90,7 +90,7 @@ namespace Sharpnado.Tasks
         string ErrorMessage { get; }
 
         /// <summary>
-        /// In case of a cold task, we start it manually.
+        /// Starts a cold monitor. Subsequent calls are ignored.
         /// </summary>
         void Start();
 
