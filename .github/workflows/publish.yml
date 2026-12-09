@@ -1,0 +1,57 @@
+name: Publish NuGet package
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release tag or commit to publish
+        required: true
+        default: v2.0.0
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Restore
+        run: dotnet restore TaskMonitor.sln
+
+      - name: Build
+        run: dotnet build TaskMonitor.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test TaskMonitor.sln -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Pack
+        run: dotnet pack Sharpnado.TaskMonitor/Sharpnado.TaskMonitor.csproj -c Release --no-build -o artifacts
+
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: roubachof
+
+      - name: Push package
+        shell: bash
+        run: |
+          dotnet nuget push "artifacts/Sharpnado.TaskMonitor."*.nupkg \
+            --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
