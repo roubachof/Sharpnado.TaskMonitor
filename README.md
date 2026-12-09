@@ -1,21 +1,28 @@
 # Sharpnado.TaskMonitor
 
-![task-monitor](https://raw.githubusercontent.com/roubachof/Sharpnado.TaskMonitor/master/Docs/task-monitor.png)
+![TaskMonitor](https://raw.githubusercontent.com/roubachof/Sharpnado.TaskMonitor/master/Docs/task-monitor.png)
 
-`TaskMonitor` is a task wrapper component helping you to deal with "fire and forget" `Task` (non awaited task) by implementing async/await best practices.
+`TaskMonitor` observes asynchronous operations without relying on `async void` or silently discarding a `Task`. It provides completion state, callbacks, cancellation handling, error reporting, and optional execution statistics.
 
-![Sharpnado.TaskMonitor](https://img.shields.io/nuget/v/Sharpnado.TaskMonitor.svg)
+[![NuGet](https://img.shields.io/nuget/v/Sharpnado.TaskMonitor.svg)](https://www.nuget.org/packages/Sharpnado.TaskMonitor/)
 
-It offers:
+## Install
 
-* Safe execution of all your async tasks: taylor-made for `async void` scenarios and non awaited `Task`
-* Callbacks for any states (canceled, success, completed, failure)
-* Default or custom error handler
-* Default or custom task statistics logger
+```shell
+dotnet add package Sharpnado.TaskMonitor
+```
 
-## Free yourself from async void!
+| TaskMonitor | Supported target frameworks |
+| --- | --- |
+| 2.x | .NET 10 and .NET 11 |
+| 1.1.0 | .NET 9 |
+| 1.0.x | .NET Standard 2.0 |
 
-Now let's say you have an evil async void in your code:
+.NET 9 consumers should remain on `Sharpnado.TaskMonitor` 1.1.0.
+
+## Quick start
+
+Instead of catching exceptions inside an `async void` method:
 
 ```csharp
 public async void InitializeAsync()
@@ -26,17 +33,12 @@ public async void InitializeAsync()
     }
     catch (Exception exception)
     {
-        // handle error
+        Handle(exception);
     }
-}
-
-private async Task InitializeMonkeyAsync()
-{
-    Monkey = await _monkeyService.GetMonkeyAsync();
 }
 ```
 
-You can get rid of async void and simply use the `TaskMonitor`:
+create a monitor:
 
 ```csharp
 public void InitializeAsync()
@@ -45,276 +47,205 @@ public void InitializeAsync()
 }
 ```
 
-If an error occurs, it will call the default error handler which will `Trace` the exception, so that it won't crash (async void) or fail silently (non awaited task).
+The default error handler writes task failures to `Trace`. A monitor's `TaskCompleted` completes successfully after the wrapped task succeeds, faults, or is canceled. Await the original `Task` property when the caller must observe the task's exception or cancellation.
 
-```
-TaskMonitor|ERROR|013|Error in wrapped task
-Exception:System.Exception: Fault
-   at Sharpnado.Tasks.Tests.TaskMonitorTest.DelayFaultAsync() in D:\Dev\Sharpnado\src\TaskMonitor\Sharpnado.TaskMonitor.Tests\TaskMonitorTest.cs:line 243
-   at Sharpnado.Tasks.TaskMonitorBase.MonitorTaskAsync(Task task) in D:\Dev\Sharpnado\src\TaskMonitor\Sharpnado.TaskMonitor\TaskMonitorBase.cs:line 186
-```
+## Hot and cold monitors
 
-But you can also setup globally your own error handler with the `TaskMonitorConfiguration` static class:
+`TaskMonitor.Create(...)` is hot by default: monitoring starts immediately.
+
+Builders are cold by default:
 
 ```csharp
-TaskMonitorConfiguration.ErrorHandler = (message, exception) =>
-    {
-        // Do custom stuff for exception handling;
-    };
-```            
-
-**Now careful:** if you are in a MVVM scenario, I strongly encourage you to read my [Free Yourself From IsBusy](https://www.sharpnado.com/taskloaderview-async-init-made-easy/) post. The `ViewModelLoader` or the `NotifyTask` would be better to handle the `ViewModel` loading states.
-
-## Features summary
-
-Delegates for all states of the ran task:
-
-```csharp
-// Here task is "hot", it runs as soon as Create is called
-TaskMonitor.Create(
-    () => DoSomethingAsync(cts.Token), 
-    t => isCompleted = true, 
-    t => isFaulted = true,
-    t => isSuccessfullyCompleted = true);
-```
-
-Builder for more elegant construction and deferred execution:
-
-```csharp
-var monitor = new TaskMonitor.Builder(() => DoSomethingAsync(cts.Token))
-    .WithWhenCanceled(t => isCanceled = true)
-    .WithWhenFaulted(t => isFaulted = true)
-    .WithWhenSuccessfullyCompleted(t => isSuccess = true)
+var monitor = new TaskMonitor.Builder(LoadAsync)
+    .WithWhenCompleted(_ => IsLoading = false)
+    .WithWhenFaulted(_ => ShowError())
     .Build();
 
-// explicit task start
 monitor.Start();
 ```
 
-Support for task with result, `Task<T>`:
+`Start()` is idempotent. Subsequent calls do not invoke the task source again.
+
+For a cold monitor, `Task` and `TaskCompleted` are `null` until `Start()` is called. A monitor created from an existing `Task` with `isHot: false` is also started by `Start()`.
+
+Use `WithIsHot()` to make a builder start immediately:
 
 ```csharp
-var monitor = TaskMonitor<List<string>>.Create(
-    DelayListAsync, 
-    t => isCompleted = true, 
-    t => isFaulted = true,
-    (task, result) =>
-    {
-        isSuccessfullyCompleted = true;
-        Assert.Equal(3, result.Count);
-    });
+TaskMonitor.Create(LoadAsync, isHot: true);
 
-private async Task<List<string>> DelayListAsync()
-{
-    await Task.Delay(200);
-    return new List<string> {"1", "2", "3"};
-}
-```
-
-Default handling of errors and statistics, and naming of the monitor:
-
-```csharp
-TaskMonitorConfiguration.LogStatistics = true;
-TaskMonitor.Create(
-    DelayFaultAsync,
-    name: "NominalFaultTestTask");
-```
-
-Output:
-
-```
-TaskMonitor|ERROR|013|Error in wrapped task
-Exception:System.Exception: Fault
-   at Sharpnado.Tasks.Tests.TaskMonitorTest.DelayFaultAsync() in D:\Dev\Sharpnado\src\TaskMonitor\Sharpnado.TaskMonitor.Tests\TaskMonitorTest.cs:line 262
-   at Sharpnado.Tasks.TaskMonitorBase.MonitorTaskAsync(Task task) in D:\Dev\Sharpnado\src\TaskMonitor\Sharpnado.TaskMonitor\TaskMonitorBase.cs:line 186
-TaskMonitor|STATS|013|NominalFaultTestTask => Status: IsFaulted, Executed in 246,55870000000002 ms
-```
-
-Global configuration for statistics and errors handlers:
-
-```csharp
-TaskMonitorConfiguration.LogStatistics = true;
-TaskMonitorConfiguration.StatisticsHandler = (taskMonitor, timeSpan) =>
-{
-    statsHandlerCalled = true;
-    Assert.True(timeSpan.TotalMilliseconds > 0);
-};
-
-TaskMonitorConfiguration.ErrorHandler = (taskMonitor, message, exception) =>
-{
-    errorHandlerCalled = true;
-};
-
-```
-
-Run the wrapped `Task` in a new `Task`:
-
-```csharp
-int threadId = Thread.CurrentThread.ManagedThreadId;
-var monitor = TaskMonitor<int>.Create(
-    DelayThreadIdAsync,
-    inNewTask: true);
-
-await monitor.TaskCompleted;
-
-Assert.NotEqual(threadId, monitor.Result);
-```
-
-Await the task monitor without failures. Awaiting on the `TaskCompleted` property will never fail:
-
-```csharp
-// Will always succeed wether the task is canceled, successful or faulted
-await monitor.TaskCompleted;
-```
-
-Consider globally or locally the cancel state as faulted to simplify your workflow:
-
-```csharp
-// Local configuration
-var cts = new CancellationTokenSource();
-bool isFaulted = false;
-bool isCanceled = false;
-
-var monitor = new TaskMonitor.Builder(() => DelayCanceledAsync(cts.Token))
-    .WithWhenCanceled(t => isCanceled = true)
-    .WithWhenFaulted(t => isFaulted = true)
-    .WithConsiderCanceledAsFaulted(true)
+var monitor = new TaskMonitor.Builder(LoadAsync)
+    .WithIsHot()
     .Build();
-
-cts.Cancel();
-monitor.Start();
-
-await monitor.TaskCompleted;
-
-Assert.True(!isCanceled && monitor.IsCanceled);
-Assert.True(isFaulted && monitor.IsFaulted);
 ```
 
+## Callbacks
+
+Callbacks are invoked in this order:
+
+1. `whenCompleted`
+2. Exactly one of `whenCanceled`, `whenFaulted`, or `whenSuccessfullyCompleted`
+
 ```csharp
-// Global configuration
-var cts = new CancellationTokenSource();
+TaskMonitor.Create(
+    () => SaveAsync(cancellationToken),
+    whenCompleted: _ => IsSaving = false,
+    whenFaulted: monitor => ShowError(monitor.InnerException),
+    whenSuccessfullyCompleted: _ => ShowSaved());
+```
+
+Callback failures are sent to the configured error handler and do not replace the wrapped task's result. Use `CancelCallbacks()` to keep monitoring the task without invoking callbacks.
+
+## Tasks with a result
+
+```csharp
+var monitor = TaskMonitor<List<Monkey>>.Create(
+    LoadMonkeysAsync,
+    whenSuccessfullyCompleted: (_, monkeys) => Items = monkeys,
+    defaultResult: new List<Monkey>());
+
+await monitor.TaskCompleted;
+List<Monkey> result = monitor.Result;
+```
+
+Before successful completion, `Result` returns `defaultResult`. If the source throws synchronously, `TaskWithResult` remains a faulted `Task<TResult>` instead of producing an `InvalidCastException`.
+
+The parameter order differs between generic and non-generic `Create` overloads. Prefer named arguments for `name`, `isHot`, and `inNewTask`.
+
+## Error handling
+
+Configure the process-wide handler:
+
+```csharp
+TaskMonitorConfiguration.ErrorHandler = (monitor, message, exception) =>
+{
+    logger.LogError(exception, "{Monitor}: {Message}", monitor, message);
+};
+```
+
+Or override it for one builder:
+
+```csharp
+var monitor = new TaskMonitor.Builder(LoadAsync)
+    .WithErrorHandler((current, message, exception) =>
+        telemetry.TrackException(exception))
+    .Build();
+```
+
+Exceptions thrown by an error or statistics handler are traced but cannot fault `TaskCompleted` or prevent the remaining completion path.
+
+## Cancellation
+
+`TaskCanceledException` and other `OperationCanceledException` instances are treated as cancellation. A synchronous cancellation from a task source and a cancellation raised asynchronously both produce a canceled monitor and invoke `whenCanceled`.
+
+Cancellation can optionally be treated as a fault:
+
+```csharp
 TaskMonitorConfiguration.ConsiderCanceledAsFaulted = true;
-bool isFaulted = false;
-bool isCanceled = false;
-bool isSuccess = false;
+```
 
-var monitor = new TaskMonitor.Builder(() => DelayCanceledAsync(cts.Token))
-    .WithWhenCanceled(t => isCanceled = true)
-    .WithWhenFaulted(t => isFaulted = true)
+A builder-level value takes precedence:
+
+```csharp
+var monitor = new TaskMonitor.Builder(LoadAsync)
+    .WithConsiderCanceledAsFaulted(false)
     .Build();
-
-cts.Cancel();
-monitor.Start();
-
-await monitor.TaskCompleted;
-
-Assert.True(!isCanceled && monitor.IsCanceled);
-Assert.True(isFaulted && monitor.IsFaulted);
 ```
 
-## Other common scenarios
+With this configuration, cancellation calls `whenCanceled` even if the global setting is `true`.
 
-### Good with events or messages
+## Run on a thread-pool task
 
-If you are subscribing to an event/message and want to make async stuff when the event is raised, it will also be a perfect candidate.
+`inNewTask` or `InNewTask()` runs the complete task source through `Task.Run`, including synchronous code before its first `await`:
 
 ```csharp
-
-public Constructor(IMonkeyService monkeyService)
-{
-    monkeyService.MonkeyChanged += OnMonkeyChanged;
-    // same as messageService.Subscribe("MonkeyChangedMessage", OnMonkeyChanged)
-}
-
-private void OnMonkeyChanged(MonkeyChangedEventArgs eventArgs)
-{
-    TaskMonitor.Create(() => DoSomethingAsync(eventArgs.Monkey));
-}
-
-private Task DoSomethingAsync(Monkey monkey)
-{
-    await CrazyAsyncStuff(monkey);
-    await SomeOtherCrazyAction();
-}
-
+var monitor = TaskMonitor.Create(
+    () =>
+    {
+        PrepareLocally(); // Runs on the thread pool.
+        return LoadAsync();
+    },
+    inNewTask: true);
 ```
 
-### Good with non awaited task and ContinueWith
+Do not use this option for synchronous code that requires the UI thread or a particular `SynchronizationContext`.
 
-Previously you maybe used the `ContinueWith` task method to create a new task and deal with fire and forget scenarios.
-
-```csharp
-public void DoSomethingAsync()
-{
-    // Task will not be awaited and you are still handling the exception: hooray!
-    Task.Run(() => InitializeMonkey())
-        .ContinueWith(
-            t => HandleException(t.InnerException),
-            TaskContinuationOptions.OnlyOnFaulted);
-}
-
-private void InitializeMonkey()
-{
-    ...
-}
-
-```
-
-You can achieve the same behaviour with the `TaskMonitor` in a cleaner way:
-
-```csharp
-public void DoSomethingAsync()
-{
-    TaskMonitor.Create(Task.Run(() => InitializeMonkey()));
-}
-```
-
-### Can be used as a simple decorator for statistics and error handling
-
-You can specify global error handler and statistics logger:
+## Statistics
 
 ```csharp
 TaskMonitorConfiguration.LogStatistics = true;
-TaskMonitorConfiguration.StatisticsHandler = (taskMonitor, timeSpan) =>
-{
-    // My global statistics logger
-};
-
-TaskMonitorConfiguration.ErrorHandler = (taskMonitor, message, exception) =>
-{
-    // My global error logger
-};
+TaskMonitorConfiguration.StatisticsHandler = (monitor, elapsed) =>
+    telemetry.TrackMetric("task.duration", elapsed.TotalMilliseconds);
 ```
 
-Then use `TaskMonitor` as a simple task logging decorator:
+The built-in statistics handler writes a line such as:
+
+```text
+TaskMonitor|STATS|013|LoadMonkeys => Status: IsSuccessfullyCompleted, Executed in 42.5 ms
+```
+
+These settings are process-wide. Tests should reset them before and after each test.
+
+## Builder API
+
+| Method | Purpose |
+| --- | --- |
+| `WithWhenCompleted` | Runs after any completion |
+| `WithWhenCanceled` | Runs after cancellation |
+| `WithWhenFaulted` | Runs after a fault |
+| `WithWhenSuccessfullyCompleted` | Runs after success and receives `TResult` for generic monitors |
+| `WithConsiderCanceledAsFaulted` | Overrides global cancellation-as-fault behavior |
+| `WithName` | Assigns a diagnostic name |
+| `WithErrorHandler` | Assigns a monitor-specific error handler |
+| `WithDefaultResult` | Sets the generic monitor's pre-completion result |
+| `InNewTask` | Runs the complete source through `Task.Run` |
+| `WithIsHot` | Starts during `Build()` |
+| `Build` | Creates the monitor |
+
+## Common scenarios
+
+TaskMonitor is suitable for event and message handlers that must launch asynchronous work:
 
 ```csharp
-try
+private void OnMonkeyChanged(MonkeyChangedEventArgs args)
 {
-    await TaskMonitor.Create(DelayFaultAsync, name: "UseMonitorAsDecoratedFaultTest").Task;
-}
-catch(Exception exception)
-{
-    // handle exception
+    TaskMonitor.Create(() => LoadMonkeyAsync(args.Monkey));
 }
 ```
 
-But you can also let the default handlers `Trace` the errors and the statistics.
-Output with default handlers:
+It can also replace a `ContinueWith` chain used for error reporting:
 
-```
-TaskMonitor|ERROR|013|Error in wrapped task
-Exception:System.Exception: Fault
-   at Sharpnado.Tasks.Tests.TaskMonitorTest.DelayFaultAsync() in D:\Dev\Sharpnado\src\TaskMonitor\Sharpnado.TaskMonitor.Tests\TaskMonitorTest.cs:line 262
-   at Xunit.Assert.RecordExceptionAsync(Func`1 testCode) in C:\Dev\xunit\xunit\src\xunit.assert\Asserts\Record.cs:line 82
-TaskMonitor|STATS|013|UseMonitorAsDecoratedFaultTest => Status: IsFaulted, Executed in 334,27070000000003 ms
+```csharp
+TaskMonitor.Create(
+    Task.Run(InitializeMonkey),
+    whenFaulted: monitor => HandleException(monitor.InnerException));
 ```
 
+For UI loading state, binding, and busy indicators, use [Sharpnado.TaskLoaderView](https://github.com/roubachof/Sharpnado.TaskLoaderView) or its `ViewModelLoader`/`NotifyTask` patterns where appropriate.
+
+## Migration from 1.x to 2.0
+
+### Platform
+
+Version 2.0 targets `.NET 10` and `.NET 11`; the `net9.0` target has been removed. No public type or method signature changes are intended.
+
+### Observable behavior changes
+
+- `Start()` monitors a cold monitor created from an existing `Task`.
+- `Start()` is idempotent.
+- A cold generic monitor returns its configured default `Result` before startup.
+- A monitor-level `WithConsiderCanceledAsFaulted(false)` overrides a global `true`.
+- Exceptions from error/statistics handlers cannot escape the monitor's completion path.
+- A generic source that throws synchronously produces a faulted `Task<T>`.
+- `OperationCanceledException` is consistently treated as cancellation, including synchronous throws.
+- `InNewTask()` runs the complete source, including its synchronous prefix, on the thread pool.
+- `NotStartedTask.TaskCompleted` returns a completed task.
+
+Review the cancellation, repeated-`Start`, and thread-affinity changes when upgrading consumers. The normal public API remains source and binary compatible.
 
 ## Origins
 
-The `TaskMonitor` was inspired by [Stephen Cleary](https://blog.stephencleary.com/)'s `NotifyTask`. It's a task wrapper dealing with non-awaited, or fire and forget if you prefer, Task.
-The difference is that `NotifyTask` is made for UI scenarios (MVVM), where you want to bind the result or the state of the task to a view property. For this it implements `INotifyPropertyChanged`.
-See this: https://docs.microsoft.com/en-us/archive/msdn-magazine/2013/march/async-await-best-practices-in-asynchronous-programming
+TaskMonitor was inspired by Stephen Cleary's [`NotifyTask`](https://blog.stephencleary.com/2013/01/announcing-async-mvvm.html). `NotifyTask` is designed for UI data binding and `INotifyPropertyChanged`; TaskMonitor is intended for general server, business, and UI fire-and-forget scenarios.
 
-Whereas `TaskMonitor` is designed to be used in any kind of scenarios (server, business layer, UI, etc...).
+## License
+
+MIT
